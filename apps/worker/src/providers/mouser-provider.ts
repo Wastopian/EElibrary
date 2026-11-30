@@ -158,10 +158,21 @@ async function fetchMouserRawPart(request: ProviderPartRequest): Promise<RawProv
 }
 
 /**
- * Selects the exact MPN part, using a manufacturer hint only to disambiguate.
+ * Selects the exact part for a manufacturer part number or a Mouser part number.
+ *
+ * The stored provider key is the Mouser number (`511-STM32G031K8T6`), and supply-offer refresh
+ * searches with that key. Matching only ManufacturerPartNumber misses the returned row, the
+ * refresh records a failed import on the existing source, and a part whose only source just
+ * failed is treated as having no identity.
  */
-function selectExactPart(parts: MouserPart[], mpn: string, manufacturerName: string | undefined): MouserPart | null {
-  const exact = parts.filter((part) => normalizeComparableText(part.ManufacturerPartNumber) === normalizeComparableText(mpn));
+export function selectExactPart(parts: MouserPart[], lookup: string, manufacturerName: string | undefined): MouserPart | null {
+  const normalizedLookup = normalizeComparableText(lookup);
+  const exact = parts.filter((part) => {
+    const manufacturerPartNumber = normalizeComparableText(part.ManufacturerPartNumber);
+    const mouserPartNumber = normalizeComparableText(part.MouserPartNumber);
+
+    return manufacturerPartNumber === normalizedLookup || mouserPartNumber === normalizedLookup;
+  });
   const hint = normalizeComparableText(manufacturerName);
   const byManufacturer = hint ? exact.find((part) => normalizeComparableText(part.Manufacturer).includes(hint)) : undefined;
 

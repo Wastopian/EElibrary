@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mouserProviderAdapter } from "./providers/mouser-provider";
+import { mouserProviderAdapter, selectExactPart } from "./providers/mouser-provider";
 import type { RawProviderPayload } from "./provider-adapters";
 
 /**
@@ -266,4 +266,20 @@ test("mouser provider parses a capacitor description including leading-dot value
 
   const voltage = (normalized.specifications ?? []).find((row) => row.specKey === "Voltage Rating");
   assert.equal(voltage?.specValue, "16V", "the capacitor voltage rating is captured from the description");
+});
+
+/**
+ * Verifies a stored Mouser part number still selects the imported part.
+ * Supply refresh looks the source up by that number, which is not the manufacturer part number.
+ */
+test("mouser exact selection accepts the Mouser part number used as the stored provider key", () => {
+  const parts = [
+    { Manufacturer: "YAGEO", ManufacturerPartNumber: "RC0603FR-0710KL", MouserPartNumber: "603-RC0603FR-0710KL" },
+    { Manufacturer: "Second Source", ManufacturerPartNumber: "RC0603FR-0710KL", MouserPartNumber: "777-RC0603FR-0710KL" }
+  ];
+
+  assert.equal(selectExactPart(parts, "603-RC0603FR-0710KL", undefined)?.Manufacturer, "YAGEO");
+  assert.equal(selectExactPart(parts, "603-rc0603fr-0710kl", undefined)?.Manufacturer, "YAGEO");
+  assert.equal(selectExactPart(parts, "RC0603FR-0710KL", "Second Source")?.MouserPartNumber, "777-RC0603FR-0710KL");
+  assert.equal(selectExactPart(parts, "missing", undefined), null);
 });
