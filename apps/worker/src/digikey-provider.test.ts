@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { digikeyProviderAdapter } from "./providers/digikey-provider";
+import { digikeyProviderAdapter, selectExactProduct } from "./providers/digikey-provider";
 import type { RawProviderPayload } from "./provider-adapters";
 
 /**
@@ -143,4 +143,31 @@ test("digikey provider types a microcontroller by its leaf category so parameter
 
   // The specific leaf, not the coarse top node, is what resolvePartType keys "mcu" off.
   assert.equal(normalized.part.category, "Microcontrollers");
+});
+
+/**
+ * Verifies a stored DigiKey product number still selects the imported product.
+ * Supply refresh looks the source up by that number, which is not the manufacturer part number.
+ */
+test("digikey exact selection accepts the DigiKey product number used as the stored provider key", () => {
+  const products = [
+    {
+      Manufacturer: { Name: "Texas Instruments" },
+      ManufacturerProductNumber: "TPS7A0228PDBVR",
+      ProductVariations: [
+        { DigiKeyProductNumber: "296-TPS7A0228PDBVRCT-ND" },
+        { DigiKeyProductNumber: "296-TPS7A0228PDBVRTR-ND" }
+      ]
+    },
+    {
+      Manufacturer: { Name: "Second Source" },
+      ManufacturerProductNumber: "TPS7A0228PDBVR",
+      ProductVariations: [{ DigiKeyProductNumber: "999-TPS7A0228PDBVR-ND" }]
+    }
+  ];
+
+  assert.equal(selectExactProduct(products, "296-TPS7A0228PDBVRTR-ND", undefined)?.Manufacturer?.Name, "Texas Instruments");
+  assert.equal(selectExactProduct(products, "296-tps7a0228pdbvrct-nd", undefined)?.Manufacturer?.Name, "Texas Instruments");
+  assert.equal(selectExactProduct(products, "TPS7A0228PDBVR", "Second Source")?.ProductVariations?.[0]?.DigiKeyProductNumber, "999-TPS7A0228PDBVR-ND");
+  assert.equal(selectExactProduct(products, "missing", undefined), null);
 });

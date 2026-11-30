@@ -190,10 +190,21 @@ async function fetchDigiKeyRawPart(request: ProviderPartRequest): Promise<RawPro
 }
 
 /**
- * Selects the exact MPN product, using a manufacturer hint only to disambiguate.
+ * Selects the exact product for a manufacturer part number or a DigiKey product number.
+ *
+ * The stored provider key is the DigiKey product number (`296-TPS7A0228PDBVRCT-ND`), and
+ * supply-offer refresh searches with that key. Matching only ManufacturerProductNumber misses
+ * the returned product, the refresh records a failed import on the existing source, and a part
+ * whose only source just failed is treated as having no identity.
  */
-function selectExactProduct(products: DigiKeyProduct[], mpn: string, manufacturerName: string | undefined): DigiKeyProduct | null {
-  const exact = products.filter((product) => normalizeComparableText(product.ManufacturerProductNumber) === normalizeComparableText(mpn));
+export function selectExactProduct(products: DigiKeyProduct[], lookup: string, manufacturerName: string | undefined): DigiKeyProduct | null {
+  const normalizedLookup = normalizeComparableText(lookup);
+  const exact = products.filter((product) => {
+    const manufacturerPartNumber = normalizeComparableText(product.ManufacturerProductNumber);
+    const digiKeyPartNumbers = (product.ProductVariations ?? []).map((variation) => normalizeComparableText(variation.DigiKeyProductNumber));
+
+    return manufacturerPartNumber === normalizedLookup || digiKeyPartNumbers.includes(normalizedLookup);
+  });
   const hint = normalizeComparableText(manufacturerName);
   const byManufacturer = hint ? exact.find((product) => normalizeComparableText(product.Manufacturer?.Name).includes(hint)) : undefined;
 
