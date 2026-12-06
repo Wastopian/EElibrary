@@ -1125,9 +1125,11 @@ async function handleRequestImpl(request: IncomingMessage, response: ServerRespo
 
   if (assetPreviewArtifactDownloadMatch?.[1] && assetPreviewArtifactDownloadMatch[2]) {
     await handleAssetPreviewArtifactDownload(
+      request,
       response,
       decodeURIComponent(assetPreviewArtifactDownloadMatch[1]),
-      decodeURIComponent(assetPreviewArtifactDownloadMatch[2])
+      decodeURIComponent(assetPreviewArtifactDownloadMatch[2]),
+      url
     );
     return;
   }
@@ -5212,53 +5214,8 @@ async function handleAssetDownload(request: IncomingMessage, response: ServerRes
       return;
     }
 
-    // Browser downloads arrive through the web /api-proxy with a short-lived Bearer
-    // token added by middleware; verify it before controlled-document gate checks.
-    const session = await readOptionalSession(request);
-
-    // Check controlled-document gating before issuing the download URL or redirect.
-    const gateResult = await readAssetDownloadGateFromDatabase(assetId);
-
-    if (gateResult.status === "decided" && gateResult.gate.status === "gated") {
-      const gate = gateResult.gate;
-      const aclResult = await readAssetDownloadAclGrant(gate.revisionId, {
-        userId: session?.sub ?? null,
-        role: session?.role ?? null
-      });
-
-      const hasAclGrant = aclResult.status === "granted";
-      const acknowledged = url.searchParams.get("ack") === "1";
-      const isAdminOverride = !hasAclGrant && session?.role === "admin" && acknowledged;
-
-      if (!hasAclGrant && !isAdminOverride) {
-        const reason = session?.sub
-          ? "No ACL grant authorizes this user, and admin override requires ?ack=1."
-          : "No session attached and the gate cannot fall back to admin override.";
-        const gateMessage = `This asset is ${gate.accessLevel.replace("_", " ")}. The current controlled revision is "${gate.revisionLabel}" (${gate.documentType}). ${reason}`;
-
-        if (prefersHtmlResponse(request)) {
-          sendDownloadFailure(request, response, 403, "ASSET_DOWNLOAD_GATED", gateMessage);
-          return;
-        }
-
-        sendJson(response, 403, {
-          error: {
-            code: "ASSET_DOWNLOAD_GATED",
-            message: gateMessage,
-            accessLevel: gate.accessLevel,
-            revisionLabel: gate.revisionLabel,
-            documentType: gate.documentType,
-            grantStatus: hasAclGrant ? "granted" : "no_grant"
-          }
-        });
-        return;
-      }
-
-      // Surface the grant or override path in response headers so the middleware
-      // capture can attach it to the audit event metadata (the middleware reads
-      // X-EE-* headers as part of its request context).
-      const grant: AssetDownloadGrant | { status: "admin_override" } = hasAclGrant ? aclResult.grant : { status: "admin_override" };
-      response.setHeader("X-EE-Asset-Gate-Grant", grant.status);
+    if (!(await authorizeControlledAssetDownload(request, response, assetId, url))) {
+      return;
     }
 
     if (result.status === "redirect") {
@@ -5288,13 +5245,17 @@ async function handleAssetDownload(request: IncomingMessage, response: ServerRes
  *  - Never serves the source bytes by accident; the route reads only `preview_artifact_*`
  *    columns and refuses with 409 when no derived artifact is recorded.
  *  - Never promotes the source asset's trust state — this is purely a viewer fetch path.
+ *  - Applies the same controlled-document gate as the source download. A ready glTF/glb
+ *    (or a native PDF preview key) is still the controlled asset's bytes.
  *  - 503 when the storage backend is misconfigured so the UI can render an explicit
  *    setup_required state instead of a silent broken viewer.
  */
 async function handleAssetPreviewArtifactDownload(
+  request: IncomingMessage,
   response: ServerResponse,
   partId: string,
-  assetId: string
+  assetId: string,
+  url: URL
 ): Promise<void> {
   try {
     const result = await timeRouteOperation(
@@ -5344,11 +5305,72 @@ async function handleAssetPreviewArtifactDownload(
       return;
     }
 
+    if (!(await authorizeControlledAssetDownload(request, response, assetId, url))) {
+      return;
+    }
+
     // Programmatic viewer fetch: JSON failure bodies are the right shape here, so no request is passed.
     await handleStorageFileServe(null, response, encodeURIComponent(result.storageKey));
   } catch (error) {
     sendCatalogStoreError(response, error);
   }
+}
+
+/**
+ * Applies the controlled-document gate shared by source downloads and derived preview bytes.
+ *
+ * Returns false after writing the 403 response. An unrestricted asset, or a document-control
+ * store that is not configured, returns true so the caller can stream.
+ */
+async function authorizeControlledAssetDownload(
+  request: IncomingMessage,
+  response: ServerResponse,
+  assetId: string,
+  url: URL
+): Promise<boolean> {
+  const session = await readOptionalSession(request);
+  const gateResult = await readAssetDownloadGateFromDatabase(assetId);
+
+  if (gateResult.status !== "decided" || gateResult.gate.status !== "gated") {
+    return true;
+  }
+
+  const gate = gateResult.gate;
+  const aclResult = await readAssetDownloadAclGrant(gate.revisionId, {
+    userId: session?.sub ?? null,
+    role: session?.role ?? null
+  });
+  const hasAclGrant = aclResult.status === "granted";
+  const acknowledged = url.searchParams.get("ack") === "1";
+  const isAdminOverride = !hasAclGrant && session?.role === "admin" && acknowledged;
+
+  if (!hasAclGrant && !isAdminOverride) {
+    const reason = session?.sub
+      ? "No ACL grant authorizes this user, and admin override requires ?ack=1."
+      : "No session attached and the gate cannot fall back to admin override.";
+    const gateMessage = `This asset is ${gate.accessLevel.replace("_", " ")}. The current controlled revision is "${gate.revisionLabel}" (${gate.documentType}). ${reason}`;
+
+    if (prefersHtmlResponse(request)) {
+      sendDownloadFailure(request, response, 403, "ASSET_DOWNLOAD_GATED", gateMessage);
+      return false;
+    }
+
+    sendJson(response, 403, {
+      error: {
+        code: "ASSET_DOWNLOAD_GATED",
+        message: gateMessage,
+        accessLevel: gate.accessLevel,
+        revisionLabel: gate.revisionLabel,
+        documentType: gate.documentType,
+        grantStatus: "no_grant"
+      }
+    });
+    return false;
+  }
+
+  const grant: AssetDownloadGrant | { status: "admin_override" } = hasAclGrant ? aclResult.grant : { status: "admin_override" };
+  response.setHeader("X-EE-Asset-Gate-Grant", grant.status);
+  return true;
 }
 
 async function handleAssetPromotionCreate(request: IncomingMessage, response: ServerResponse, partId: string): Promise<void> {
