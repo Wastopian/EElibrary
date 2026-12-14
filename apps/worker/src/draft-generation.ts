@@ -4,7 +4,9 @@
 
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
+import type { FileStorageClient } from "@ee-library/shared/file-storage";
 import { getWorkerDatabasePool, stampDraftGenerationOrgIds } from "./catalog-repository";
+import { getWorkerStorageClient } from "./file-storage";
 import type { Asset, GenerationTargetAssetType, SourceExtractionSignalType } from "@ee-library/shared/types";
 
 /** DraftableTarget limits Phase 5B generation to footprint and symbol drafts only. */
@@ -96,13 +98,23 @@ export interface DraftGenerationSummary {
  * Processes pending DB-backed generation requests through the worker database pool.
  */
 export async function generateDraftAssetsFromDatabase(limit = 20): Promise<DraftGenerationSummary> {
-  return generateDraftAssetsForPendingRequests(getWorkerDatabasePool(), { limit });
+  return generateDraftAssetsForPendingRequests(getWorkerDatabasePool(), {
+    limit,
+    storage: getWorkerStorageClient()
+  });
 }
 
 /**
  * Generates deterministic footprint and symbol draft assets for requestable pending requests.
+ *
+ * `storage` must be a configured file backend. The generated KiCad text is written there before
+ * the asset row is marked downloaded; without that write the catalog would offer a file that
+ * download and export cannot read.
  */
-export async function generateDraftAssetsForPendingRequests(databasePool: Pool, options: { limit?: number; generatedAt?: string } = {}): Promise<DraftGenerationSummary> {
+export async function generateDraftAssetsForPendingRequests(
+  databasePool: Pool,
+  options: { limit?: number; generatedAt?: string; storage?: FileStorageClient } = {}
+): Promise<DraftGenerationSummary> {
   const client = await databasePool.connect();
 
   try {
@@ -122,7 +134,10 @@ export async function generateDraftAssetsForPendingRequests(databasePool: Pool, 
 /**
  * Runs the draft-generation transaction against one connected database client.
  */
-async function generateDraftAssetsWithClient(client: PoolClient, options: { limit?: number; generatedAt?: string }): Promise<DraftGenerationSummary> {
+async function generateDraftAssetsWithClient(
+  client: PoolClient,
+  options: { limit?: number; generatedAt?: string; storage?: FileStorageClient }
+): Promise<DraftGenerationSummary> {
   const generatedAt = options.generatedAt ?? new Date().toISOString();
   const requests = await listPendingDraftableRequests(client, options.limit ?? 20);
   const generated: DraftGenerationOutput[] = [];
@@ -143,7 +158,21 @@ async function generateDraftAssetsWithClient(client: PoolClient, options: { limi
     }
 
     const output = buildDraftOutput(request, signal, generatedAt);
+    const storageKey = output.asset.storageKey;
 
+    if (!options.storage || options.storage.backend === "not_configured" || !storageKey) {
+      skipped.push({
+        partId: request.part_id,
+        reason: "Draft file storage is not configured, so the generated file was not saved.",
+        requestId: request.request_id,
+        targetAssetType: request.target_asset_type
+      });
+      continue;
+    }
+
+    // Write before the row claims `downloaded`. A failed write throws and rolls this transaction
+    // back, so the catalog never records a storage key for bytes that were not stored.
+    await options.storage.write(storageKey, Buffer.from(output.artifact, "utf8"));
     await persistDraftAsset(client, output.asset);
     await persistDraftWorkflow(client, output.workflow, output.request.request_id);
     await stampDraftGenerationOrgIds(client, output.asset.partId);
@@ -283,6 +312,7 @@ function buildDraftOutput(request: PendingGenerationRequestRow, signal: SourceSi
   };
 
   return {
+    artifact,
     asset,
     request,
     workflow: {

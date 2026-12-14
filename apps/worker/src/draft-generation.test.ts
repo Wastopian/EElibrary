@@ -3,10 +3,62 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { newDb } from "pg-mem";
+import type { FileStorageClient } from "@ee-library/shared/file-storage";
 import { generateDraftAssetsForPendingRequests } from "./draft-generation";
 import type { Pool, PoolClient } from "pg";
+
+/**
+ * Stores draft bytes in memory so tests can prove the catalog hash matches the saved file.
+ */
+function createMemoryStorage(): FileStorageClient {
+  const files = new Map<string, Buffer>();
+
+  return {
+    backend: "local",
+    async exists(storageKey: string): Promise<boolean> {
+      return files.has(storageKey);
+    },
+    async getDownloadUrl(): Promise<string | null> {
+      return null;
+    },
+    async read(storageKey: string): Promise<Buffer> {
+      const content = files.get(storageKey);
+
+      if (!content) {
+        throw new Error(`Missing draft file: ${storageKey}`);
+      }
+
+      return content;
+    },
+    async write(storageKey: string, content: Buffer): Promise<void> {
+      files.set(storageKey, Buffer.from(content));
+    }
+  };
+}
+
+/**
+ * Mimics an unconfigured storage backend that must not be treated as a successful save.
+ */
+function createUnconfiguredStorage(): FileStorageClient {
+  return {
+    backend: "not_configured",
+    async exists(): Promise<boolean> {
+      return false;
+    },
+    async getDownloadUrl(): Promise<string | null> {
+      return null;
+    },
+    async read(): Promise<Buffer> {
+      throw new Error("File storage is not configured.");
+    },
+    async write(): Promise<void> {
+      throw new Error("File storage is not configured.");
+    }
+  };
+}
 
 /** TestPool is the pg-mem pool shape used by draft-generation integration tests. */
 type TestPool = Pool & {
@@ -27,8 +79,13 @@ test("generateDraftAssetsForPendingRequests creates review-required footprint an
     client.release();
   }
 
+  const storage = createMemoryStorage();
+
   try {
-    const summary = await generateDraftAssetsForPendingRequests(pool, { generatedAt: "2026-04-15T00:00:00.000Z" });
+    const summary = await generateDraftAssetsForPendingRequests(pool, {
+      generatedAt: "2026-04-15T00:00:00.000Z",
+      storage
+    });
     const verifyClient = await pool.connect();
 
     try {
@@ -62,6 +119,12 @@ test("generateDraftAssetsForPendingRequests creates review-required footprint an
       assert.ok(assets.rows.every((asset) => asset.availability_status === "downloaded"));
       assert.ok(assets.rows.every((asset) => asset.file_hash.startsWith("sha256:")));
       assert.ok(assets.rows.every((asset) => asset.storage_key.startsWith("generated/drafts/")));
+
+      for (const asset of assets.rows) {
+        const bytes = await storage.read(asset.storage_key);
+        assert.equal(`sha256:${createHash("sha256").update(bytes).digest("hex")}`, asset.file_hash);
+        assert.match(bytes.toString("utf8"), /EE Library generated draft/);
+      }
       assert.ok(assets.rows.every((asset) => asset.org_id === "org-acme"), "draft assets must inherit the part org for RLS visibility");
       assert.deepEqual(
         workflows.rows.map((workflow) => [workflow.target_asset_type, workflow.generation_status, workflow.output_asset_id]),
@@ -130,6 +193,46 @@ test("generateDraftAssetsForPendingRequests skips incomplete source material wit
       assert.equal(summary.generated.length, 0);
       assert.equal(summary.skipped[0]?.reason, "Package body dimensions are incomplete.");
       assert.equal(assetCount.rows[0]?.count, "0");
+    } finally {
+      verifyClient.release();
+    }
+  } finally {
+    await pool.end();
+  }
+});
+
+/**
+ * Verifies a missing storage backend does not record a downloaded file that cannot be read.
+ */
+test("generateDraftAssetsForPendingRequests does not mark a draft downloaded when storage is not configured", async () => {
+  const pool = createDraftGenerationPool();
+  const client = await pool.connect();
+
+  try {
+    await seedDraftGenerationData(client);
+  } finally {
+    client.release();
+  }
+
+  try {
+    const summary = await generateDraftAssetsForPendingRequests(pool, {
+      generatedAt: "2026-04-15T00:00:00.000Z",
+      storage: createUnconfiguredStorage()
+    });
+    const verifyClient = await pool.connect();
+
+    try {
+      const assetCount = await verifyClient.query<{ count: string }>("SELECT count(*)::text AS count FROM assets");
+      const requests = await verifyClient.query<{ request_status: string }>("SELECT request_status FROM generation_requests ORDER BY id ASC");
+
+      assert.equal(summary.generated.length, 0);
+      assert.equal(summary.skipped.length, 2);
+      assert.ok(summary.skipped.every((skip) => skip.reason.includes("storage is not configured")));
+      assert.equal(assetCount.rows[0]?.count, "0");
+      assert.deepEqual(
+        requests.rows.map((request) => request.request_status),
+        ["requested", "requested"]
+      );
     } finally {
       verifyClient.release();
     }
