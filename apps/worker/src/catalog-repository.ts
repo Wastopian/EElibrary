@@ -654,10 +654,10 @@ async function listPromotionDiagnostics(limit: number): Promise<PromotionDiagnos
  *
  * `org-default` keeps the historical unprefixed ids (this is a pure no-op for it, so existing data and
  * deterministic re-import/refresh are untouched). The **global taxonomy** — manufacturer, package,
- * connector-family — is intentionally left alone (those tables are shared across tenants), as are the
- * relation collections, which only the org-default seed/local-catalog provider ever populates. The real
- * distributor / JLC / Octopart import paths that non-default orgs use populate only the core
- * collections handled here.
+ * connector-family — is intentionally left alone (those tables are shared across tenants). Every
+ * part-scoped child id is namespaced, including local-catalog workflows, reviews, validation rows,
+ * and connector edges: those primary keys are otherwise identical across orgs, and the worker
+ * bypasses RLS, so a second team's import would rewrite the first team's rows.
  */
 export function namespaceNormalizedPartIds(normalizedPart: NormalizedProviderPart, orgId: string): NormalizedProviderPart {
   if (orgId === DEFAULT_ORG_ID) {
@@ -669,8 +669,7 @@ export function namespaceNormalizedPartIds(normalizedPart: NormalizedProviderPar
 
   return {
     ...normalizedPart,
-    // Global taxonomy (manufacturer / package / connectorFamily) and the relation collections are left
-    // as-is on purpose; see the doc comment.
+    // Global taxonomy (manufacturer / package / connectorFamily) is left as-is on purpose; see the doc comment.
     part: { ...normalizedPart.part, id: scope(normalizedPart.part.id) },
     sourceRecord: {
       ...normalizedPart.sourceRecord,
@@ -722,6 +721,77 @@ export function namespaceNormalizedPartIds(normalizedPart: NormalizedProviderPar
       sourceRecordId: scopeNullable(signal.sourceRecordId),
       datasheetRevisionId: scopeNullable(signal.datasheetRevisionId),
       assetId: scopeNullable(signal.assetId)
+    })),
+    mateRelations: (normalizedPart.mateRelations ?? []).map((relation) => ({
+      ...relation,
+      id: scope(relation.id),
+      partId: scope(relation.partId),
+      matePartId: scope(relation.matePartId),
+      sourceRevisionId: scope(relation.sourceRevisionId),
+      sourceRecordId: scopeNullable(relation.sourceRecordId)
+    })),
+    accessoryRequirements: (normalizedPart.accessoryRequirements ?? []).map((requirement) => ({
+      ...requirement,
+      id: scope(requirement.id),
+      partId: scope(requirement.partId),
+      accessoryPartId: scope(requirement.accessoryPartId),
+      sourceRevisionId: scope(requirement.sourceRevisionId),
+      sourceRecordId: scopeNullable(requirement.sourceRecordId)
+    })),
+    cableCompatibilities: (normalizedPart.cableCompatibilities ?? []).map((compatibility) => ({
+      ...compatibility,
+      id: scope(compatibility.id),
+      partId: scope(compatibility.partId),
+      cablePartId: scope(compatibility.cablePartId),
+      sourceRevisionId: scope(compatibility.sourceRevisionId),
+      sourceRecordId: scopeNullable(compatibility.sourceRecordId)
+    })),
+    similarPartRelations: (normalizedPart.similarPartRelations ?? []).map((relation) => ({
+      ...relation,
+      id: scope(relation.id),
+      partId: scope(relation.partId),
+      similarPartId: scope(relation.similarPartId)
+    })),
+    companionRecommendations: (normalizedPart.companionRecommendations ?? []).map((recommendation) => ({
+      ...recommendation,
+      id: scope(recommendation.id),
+      partId: scope(recommendation.partId),
+      companionPartId: scope(recommendation.companionPartId)
+    })),
+    connectorFamilyConflicts: (normalizedPart.connectorFamilyConflicts ?? []).map((conflict) => ({
+      ...conflict,
+      id: scope(conflict.id),
+      partId: scope(conflict.partId),
+      candidatePartId: scope(conflict.candidatePartId),
+      sourceRecordId: scopeNullable(conflict.sourceRecordId)
+    })),
+    generationWorkflows: (normalizedPart.generationWorkflows ?? []).map((workflow) => ({
+      ...workflow,
+      id: scope(workflow.id),
+      partId: scope(workflow.partId),
+      sourceDatasheetRevisionId: scopeNullable(workflow.sourceDatasheetRevisionId),
+      sourceAssetId: scopeNullable(workflow.sourceAssetId),
+      outputAssetId: scopeNullable(workflow.outputAssetId)
+    })),
+    reviewRecords: (normalizedPart.reviewRecords ?? []).map((reviewRecord) => ({
+      ...reviewRecord,
+      id: scope(reviewRecord.id),
+      partId: scope(reviewRecord.partId),
+      assetId: scopeNullable(reviewRecord.assetId),
+      generationWorkflowId: scopeNullable(reviewRecord.generationWorkflowId)
+    })),
+    validationRecords: (normalizedPart.validationRecords ?? []).map((validationRecord) => ({
+      ...validationRecord,
+      id: scope(validationRecord.id),
+      partId: scope(validationRecord.partId),
+      assetId: scope(validationRecord.assetId)
+    })),
+    promotionAudits: (normalizedPart.promotionAudits ?? []).map((promotionAudit) => ({
+      ...promotionAudit,
+      id: scope(promotionAudit.id),
+      partId: scope(promotionAudit.partId),
+      assetId: scope(promotionAudit.assetId),
+      validationRecordId: scopeNullable(promotionAudit.validationRecordId)
     }))
   };
 }

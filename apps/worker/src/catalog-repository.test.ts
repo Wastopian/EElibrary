@@ -698,6 +698,94 @@ test("persistNormalizedPartRows namespaces ids per org so a shared provider part
 });
 
 /**
+ * Local-catalog imports carry generation workflows, review records, and connector edges whose
+ * ids are not derived from the namespaced part id. A second org importing the same fixture
+ * must not rewrite the first org's rows, and the second org's copies must attach to its own part.
+ */
+test("persistNormalizedPartRows namespaces workflows, reviews, and connector edges per org", async () => {
+  const pool = createMinimalImportPool();
+  const client = await pool.connect();
+  const endpointIds = ["part-mate", "part-accessory", "part-cable", "part-similar", "part-companion"];
+
+  try {
+    for (const endpointId of endpointIds) {
+      await client.query(
+        `INSERT INTO parts (id, mpn, description, manufacturer_id, category, lifecycle_status, package_id, connector_family_id, trust_score, org_id, last_updated_at)
+         VALUES ($1, $1, '', 'mfr-test', 'Connector', 'active', 'pkg-test', 'cf-test', 0.5, 'org-default', '2026-04-12T00:00:00.000Z')`,
+        [endpointId]
+      );
+    }
+
+    await persistNormalizedPartRows(client, buildNormalizedConnectorPart(), "org-default");
+    await client.query("UPDATE generation_workflows SET generation_status = 'approved' WHERE id = 'gen-test'");
+    await client.query("UPDATE review_records SET notes = 'human review', reviewer = 'org-default-admin' WHERE id = 'review-test-step'");
+    await client.query("UPDATE mate_relations SET notes = 'org-default mate' WHERE id = 'mate-test'");
+
+    for (const endpointId of endpointIds) {
+      await client.query(
+        `INSERT INTO parts (id, mpn, description, manufacturer_id, category, lifecycle_status, package_id, connector_family_id, trust_score, org_id, last_updated_at)
+         VALUES ($1, $1, '', 'mfr-test', 'Connector', 'active', 'pkg-test', 'cf-test', 0.5, 'org-acme', '2026-04-12T00:00:00.000Z')`,
+        [`org-acme__${endpointId}`]
+      );
+    }
+
+    await persistNormalizedPartRows(client, buildNormalizedConnectorPart(), "org-acme");
+
+    const defaultWorkflow = await client.query<{ generation_status: string; part_id: string; org_id: string | null }>(
+      "SELECT generation_status, part_id, org_id FROM generation_workflows WHERE id = 'gen-test'"
+    );
+    const defaultReview = await client.query<{ notes: string | null; reviewer: string; part_id: string }>(
+      "SELECT notes, reviewer, part_id FROM review_records WHERE id = 'review-test-step'"
+    );
+    const defaultMate = await client.query<{ notes: string | null; part_id: string; mate_part_id: string }>(
+      "SELECT notes, part_id, mate_part_id FROM mate_relations WHERE id = 'mate-test'"
+    );
+    const defaultValidation = await client.query<{ part_id: string }>(
+      "SELECT part_id FROM asset_validation_records WHERE id = 'validation-test-step'"
+    );
+
+    assert.equal(defaultWorkflow.rows[0]?.generation_status, "approved", "the other org's import must not reset org-default workflow status");
+    assert.equal(defaultWorkflow.rows[0]?.part_id, "part-test");
+    assert.equal(defaultReview.rows[0]?.notes, "human review", "the other org's import must not rewrite org-default review notes");
+    assert.equal(defaultReview.rows[0]?.reviewer, "org-default-admin");
+    assert.equal(defaultReview.rows[0]?.part_id, "part-test");
+    assert.equal(defaultMate.rows[0]?.notes, "org-default mate", "the other org's import must not rewrite org-default mate evidence");
+    assert.equal(defaultMate.rows[0]?.part_id, "part-test");
+    assert.equal(defaultMate.rows[0]?.mate_part_id, "part-mate");
+    assert.equal(defaultValidation.rows[0]?.part_id, "part-test");
+
+    const acmeWorkflow = await client.query<{ generation_status: string; part_id: string; source_datasheet_revision_id: string | null; output_asset_id: string | null; org_id: string | null }>(
+      "SELECT generation_status, part_id, source_datasheet_revision_id, output_asset_id, org_id FROM generation_workflows WHERE id = 'org-acme__gen-test'"
+    );
+    const acmeReview = await client.query<{ part_id: string; asset_id: string | null; org_id: string | null }>(
+      "SELECT part_id, asset_id, org_id FROM review_records WHERE id = 'org-acme__review-test-step'"
+    );
+    const acmeMate = await client.query<{ part_id: string; mate_part_id: string; org_id: string | null }>(
+      "SELECT part_id, mate_part_id, org_id FROM mate_relations WHERE id = 'org-acme__mate-test'"
+    );
+    const acmeAccessory = await client.query<{ part_id: string; accessory_part_id: string }>(
+      "SELECT part_id, accessory_part_id FROM accessory_requirements WHERE id = 'org-acme__acc-test'"
+    );
+
+    assert.equal(acmeWorkflow.rows[0]?.part_id, "org-acme__part-test");
+    assert.equal(acmeWorkflow.rows[0]?.source_datasheet_revision_id, "org-acme__dsr-test");
+    assert.equal(acmeWorkflow.rows[0]?.output_asset_id, "org-acme__asset-test-step");
+    assert.equal(acmeWorkflow.rows[0]?.org_id, "org-acme");
+    assert.equal(acmeReview.rows[0]?.part_id, "org-acme__part-test");
+    assert.equal(acmeReview.rows[0]?.asset_id, "org-acme__asset-test-step");
+    assert.equal(acmeReview.rows[0]?.org_id, "org-acme");
+    assert.equal(acmeMate.rows[0]?.part_id, "org-acme__part-test");
+    assert.equal(acmeMate.rows[0]?.mate_part_id, "org-acme__part-mate");
+    assert.equal(acmeMate.rows[0]?.org_id, "org-acme");
+    assert.equal(acmeAccessory.rows[0]?.part_id, "org-acme__part-test");
+    assert.equal(acmeAccessory.rows[0]?.accessory_part_id, "org-acme__part-accessory");
+  } finally {
+    client.release();
+    await pool.end();
+  }
+});
+
+/**
  * Two tenants importing the same MPN+package must not treat each other as duplicate-candidate
  * siblings. The worker bypasses RLS, so an unscoped MPN+package lookup would refresh the other
  * org's projection: wipe risk-flag org_id (rows vanish under RLS) and write a duplicate warning
