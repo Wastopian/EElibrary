@@ -496,6 +496,86 @@ test("persistNormalizedPartRows preserves stored asset evidence during reference
 });
 
 /**
+ * Local-catalog fixtures re-send the same stored key and hash. That must not reset a later
+ * human approval or export verification the way a reference-only distributor refresh already
+ * preserves those columns.
+ */
+test("persistNormalizedPartRows preserves stored asset evidence when a re-import repeats the same file", async () => {
+  const pool = createMinimalImportPool();
+  const client = await pool.connect();
+
+  try {
+    await persistNormalizedPartRows(
+      client,
+      buildDatasheetAssetImportPart({
+        fileHash: "sha256:stored-datasheet",
+        lastUpdatedAt: "2026-04-12T00:00:00.000Z",
+        sourceUrl: "https://provider.example/old-datasheet.pdf",
+        storageKey: "datasheets/repeat-c1.pdf"
+      })
+    );
+
+    await persistNormalizedPartRows(
+      client,
+      buildDatasheetAssetImportPart({
+        assetState: "downloaded",
+        assetStatus: "downloaded",
+        fileHash: "sha256:stored-datasheet",
+        lastUpdatedAt: "2026-04-12T03:00:00.000Z",
+        previewStatus: "pending",
+        sourceUrl: "https://provider.example/new-datasheet.pdf",
+        storageKey: "datasheets/repeat-c1.pdf",
+        validationStatus: "needs_review"
+      })
+    );
+
+    const assetRows = await client.query<{
+      asset_state: string;
+      asset_status: string;
+      availability_status: string;
+      export_status: string;
+      file_hash: string | null;
+      preview_status: string;
+      review_status: string;
+      source_url: string | null;
+      storage_key: string | null;
+      validation_status: string;
+    }>(
+      `
+        SELECT
+          asset_state,
+          asset_status,
+          availability_status,
+          export_status,
+          file_hash,
+          preview_status,
+          review_status,
+          source_url,
+          storage_key,
+          validation_status
+        FROM assets
+        WHERE id = 'asset-repeat-c1-datasheet'
+      `
+    );
+
+    assert.equal(assetRows.rows.length, 1);
+    assert.equal(assetRows.rows[0]?.storage_key, "datasheets/repeat-c1.pdf");
+    assert.equal(assetRows.rows[0]?.file_hash, "sha256:stored-datasheet");
+    assert.equal(assetRows.rows[0]?.availability_status, "validated");
+    assert.equal(assetRows.rows[0]?.asset_state, "validated");
+    assert.equal(assetRows.rows[0]?.asset_status, "verified_for_export");
+    assert.equal(assetRows.rows[0]?.review_status, "approved");
+    assert.equal(assetRows.rows[0]?.export_status, "verified_for_export");
+    assert.equal(assetRows.rows[0]?.validation_status, "verified");
+    assert.equal(assetRows.rows[0]?.preview_status, "ready");
+    assert.equal(assetRows.rows[0]?.source_url, "https://provider.example/new-datasheet.pdf");
+  } finally {
+    client.release();
+    await pool.end();
+  }
+});
+
+/**
  * Verifies non-active lifecycle parts persist lifecycle issue and risk projections for DB-backed reads.
  */
 test("persistNormalizedPartRows stores lifecycle risk projection rows for non-active parts", async () => {
@@ -1382,17 +1462,21 @@ function buildSupplyImportPart(
  * Builds a repeated datasheet import whose asset can be either file-backed or reference-only.
  */
 function buildDatasheetAssetImportPart(input: {
+  assetState?: "downloaded" | "referenced" | "validated";
+  assetStatus?: "downloaded" | "referenced" | "verified_for_export";
   fileHash: string | null;
   lastUpdatedAt: string;
   parseConfidence?: number;
   pinTableStatus?: "available" | "needs_review" | "not_available";
+  previewStatus?: "not_available" | "pending" | "ready";
   sourceUrl: string;
   storageKey: string | null;
+  validationStatus?: "needs_review" | "not_validated" | "verified";
 }): NormalizedProviderPart {
   const hasStoredFile = input.storageKey !== null && input.fileHash !== null;
-  const assetState = hasStoredFile ? "validated" : "referenced";
-  const assetStatus = hasStoredFile ? "verified_for_export" : "referenced";
-  const validationStatus = hasStoredFile ? "verified" : "not_validated";
+  const assetState = input.assetState ?? (hasStoredFile ? "validated" : "referenced");
+  const assetStatus = input.assetStatus ?? (hasStoredFile ? "verified_for_export" : "referenced");
+  const validationStatus = input.validationStatus ?? (hasStoredFile ? "verified" : "not_validated");
 
   return {
     ...buildMinimalImportPart(input.lastUpdatedAt, 0.7),
@@ -1409,7 +1493,7 @@ function buildDatasheetAssetImportPart(input: {
         lastUpdatedAt: input.lastUpdatedAt,
         licenseMode: "metadata_only",
         partId: "part-repeat-c1",
-        previewStatus: hasStoredFile ? "ready" : "not_available",
+        previewStatus: input.previewStatus ?? (hasStoredFile ? "ready" : "not_available"),
         providerId: "repeat-provider",
         provenance: "trusted_external",
         sourceRecordId: "source-repeat-provider-c1",

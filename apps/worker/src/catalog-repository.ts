@@ -1343,6 +1343,10 @@ async function persistSourceRecord(client: PoolClient, sourceRecord: SourceRecor
 
 /**
  * Upserts one asset registry row.
+ *
+ * File-backed review, export, and validation stay put when a re-import either omits the file
+ * (distributor stubs) or repeats the same stored key and hash (local-catalog fixtures). A
+ * different incoming key or hash is treated as a new file and takes the incoming truth fields.
  */
 async function persistAsset(client: PoolClient, asset: Asset): Promise<void> {
   const persistedPreviewState = normalizePreviewStateForPersistedAsset(asset);
@@ -1380,64 +1384,64 @@ async function persistAsset(client: PoolClient, asset: Asset): Promise<void> {
         part_id = EXCLUDED.part_id,
         asset_type = EXCLUDED.asset_type,
         file_format = CASE
-          WHEN EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL AND (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) THEN assets.file_format
+          WHEN (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) AND ((EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL) OR (EXCLUDED.storage_key = assets.storage_key AND EXCLUDED.file_hash = assets.file_hash)) THEN assets.file_format
           ELSE EXCLUDED.file_format
         END,
         storage_key = CASE
-          WHEN EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL AND (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) THEN assets.storage_key
+          WHEN (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) AND ((EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL) OR (EXCLUDED.storage_key = assets.storage_key AND EXCLUDED.file_hash = assets.file_hash)) THEN assets.storage_key
           ELSE EXCLUDED.storage_key
         END,
         file_hash = CASE
-          WHEN EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL AND (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) THEN assets.file_hash
+          WHEN (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) AND ((EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL) OR (EXCLUDED.storage_key = assets.storage_key AND EXCLUDED.file_hash = assets.file_hash)) THEN assets.file_hash
           ELSE EXCLUDED.file_hash
         END,
         provider_id = EXCLUDED.provider_id,
         license_mode = EXCLUDED.license_mode,
         provenance = EXCLUDED.provenance,
         availability_status = CASE
-          WHEN EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL AND (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) THEN assets.availability_status
+          WHEN (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) AND ((EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL) OR (EXCLUDED.storage_key = assets.storage_key AND EXCLUDED.file_hash = assets.file_hash)) THEN assets.availability_status
           ELSE EXCLUDED.availability_status
         END,
         review_status = CASE
-          WHEN EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL AND (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) THEN assets.review_status
+          WHEN (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) AND ((EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL) OR (EXCLUDED.storage_key = assets.storage_key AND EXCLUDED.file_hash = assets.file_hash)) THEN assets.review_status
           ELSE EXCLUDED.review_status
         END,
         export_status = CASE
-          WHEN EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL AND (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) THEN assets.export_status
+          WHEN (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) AND ((EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL) OR (EXCLUDED.storage_key = assets.storage_key AND EXCLUDED.file_hash = assets.file_hash)) THEN assets.export_status
           ELSE EXCLUDED.export_status
         END,
         asset_status = CASE
-          WHEN EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL AND (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) THEN assets.asset_status
+          WHEN (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) AND ((EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL) OR (EXCLUDED.storage_key = assets.storage_key AND EXCLUDED.file_hash = assets.file_hash)) THEN assets.asset_status
           ELSE EXCLUDED.asset_status
         END,
         generation_method = EXCLUDED.generation_method,
         generation_source_asset_id = EXCLUDED.generation_source_asset_id,
         validation_status = CASE
-          WHEN EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL AND (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) THEN assets.validation_status
+          WHEN (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) AND ((EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL) OR (EXCLUDED.storage_key = assets.storage_key AND EXCLUDED.file_hash = assets.file_hash)) THEN assets.validation_status
           ELSE EXCLUDED.validation_status
         END,
         preview_status = CASE
-          WHEN EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL AND (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) THEN assets.preview_status
+          WHEN (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) AND ((EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL) OR (EXCLUDED.storage_key = assets.storage_key AND EXCLUDED.file_hash = assets.file_hash)) THEN assets.preview_status
           ELSE EXCLUDED.preview_status
         END,
         preview_artifact_storage_key = CASE
-          WHEN EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL AND (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) THEN assets.preview_artifact_storage_key
+          WHEN (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) AND ((EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL) OR (EXCLUDED.storage_key = assets.storage_key AND EXCLUDED.file_hash = assets.file_hash)) THEN assets.preview_artifact_storage_key
           ELSE EXCLUDED.preview_artifact_storage_key
         END,
         preview_artifact_format = CASE
-          WHEN EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL AND (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) THEN assets.preview_artifact_format
+          WHEN (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) AND ((EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL) OR (EXCLUDED.storage_key = assets.storage_key AND EXCLUDED.file_hash = assets.file_hash)) THEN assets.preview_artifact_format
           ELSE EXCLUDED.preview_artifact_format
         END,
         preview_artifact_generated_at = CASE
-          WHEN EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL AND (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) THEN assets.preview_artifact_generated_at
+          WHEN (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) AND ((EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL) OR (EXCLUDED.storage_key = assets.storage_key AND EXCLUDED.file_hash = assets.file_hash)) THEN assets.preview_artifact_generated_at
           ELSE EXCLUDED.preview_artifact_generated_at
         END,
         preview_artifact_source = CASE
-          WHEN EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL AND (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) THEN assets.preview_artifact_source
+          WHEN (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) AND ((EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL) OR (EXCLUDED.storage_key = assets.storage_key AND EXCLUDED.file_hash = assets.file_hash)) THEN assets.preview_artifact_source
           ELSE EXCLUDED.preview_artifact_source
         END,
         asset_state = CASE
-          WHEN EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL AND (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) THEN assets.asset_state
+          WHEN (assets.storage_key IS NOT NULL OR assets.file_hash IS NOT NULL) AND ((EXCLUDED.storage_key IS NULL AND EXCLUDED.file_hash IS NULL) OR (EXCLUDED.storage_key = assets.storage_key AND EXCLUDED.file_hash = assets.file_hash)) THEN assets.asset_state
           ELSE EXCLUDED.asset_state
         END,
         source_url = EXCLUDED.source_url,
