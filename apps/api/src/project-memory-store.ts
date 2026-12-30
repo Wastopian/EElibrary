@@ -7343,6 +7343,16 @@ function normalizeEvidenceAttachmentInput(input: EvidenceAttachmentCreateInput):
     };
   }
 
+  // Evidence uploads write keys under evidence/. Any other prefix is a catalog, BOM, or bundle
+  // object; recording it here would make GET /storage/:key treat that object as owned by this org.
+  if (storageKey && !storageKey.startsWith("evidence/")) {
+    return {
+      code: "EVIDENCE_STORAGE_KEY_INVALID",
+      message: "File evidence can only reference a file stored by the evidence upload.",
+      ok: false
+    };
+  }
+
   if (input.evidenceType === "note" && !notes) {
     return {
       code: "EVIDENCE_NOTE_REQUIRED",
