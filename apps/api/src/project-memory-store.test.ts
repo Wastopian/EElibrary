@@ -589,6 +589,22 @@ test("project memory store lists and reviews evidence vault rows without changin
     assert.equal(reviewed.response.attachments[0]?.reviewStatus, "accepted");
     assert.equal(health.status, "available");
     assert.equal(health.response.summary.missingVerifiedCadCount, 1);
+
+    const foreignKeyEvidence = await createEvidenceAttachmentInDatabase(
+      {
+        evidenceType: "file",
+        fileHash: "foreign",
+        mimeType: "application/pdf",
+        provenance: "manual_internal",
+        storageKey: "datasheets/org-acme__part-secret.pdf",
+        targetId: "project-alpha",
+        targetType: "project",
+        title: "Claimed foreign datasheet"
+      },
+      "test-admin"
+    );
+    assert.equal(foreignKeyEvidence.status, "invalid");
+    assert.equal(foreignKeyEvidence.status === "invalid" ? foreignKeyEvidence.code : null, "EVIDENCE_STORAGE_KEY_INVALID");
   } finally {
     setProjectMemoryStorePoolForTests(null);
     await pool.end();
@@ -1841,6 +1857,42 @@ test("createProjectFromCsvInDatabase reports not_configured without a project-me
   } finally {
     setProjectMemoryStorePoolForTests(null);
     restoreDatabaseUrl(previousDatabaseUrl);
+  }
+});
+
+/**
+ * Verifies metadata-only evidence create cannot register a client-supplied storage key.
+ * GET /storage/:key treats an evidence row as ownership, so a foreign datasheet key would
+ * otherwise stream another tenant's bytes to this org's admin.
+ */
+test("evidence attachment create rejects a client-supplied storage key", async () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousTestAuth = process.env.EE_LIBRARY_ALLOW_TEST_AUTH;
+  const pool = createProjectMemoryPool(true);
+  process.env.NODE_ENV = "test";
+  process.env.EE_LIBRARY_ALLOW_TEST_AUTH = "1";
+  setProjectMemoryStorePoolForTests(pool);
+
+  try {
+    const { handleRequest } = await import("./index");
+    const planted = await invokeApiPost("/evidence-attachments", {
+      evidenceType: "file",
+      storageKey: "datasheets/org-acme__part-secret.pdf",
+      targetId: "project-alpha",
+      targetType: "project",
+      title: "Claimed foreign datasheet"
+    }, handleRequest);
+    const listed = await readEvidenceAttachmentsFromDatabase({ storageState: "file_backed" });
+
+    assert.equal(planted.statusCode, 400);
+    assert.equal(planted.body.error.code, "EVIDENCE_STORAGE_KEY_NOT_ALLOWED");
+    assert.equal(listed.status, "available");
+    assert.equal(listed.response.attachments.some((attachment) => attachment.storageKey === "datasheets/org-acme__part-secret.pdf"), false);
+  } finally {
+    setProjectMemoryStorePoolForTests(null);
+    restoreTestAuth(previousTestAuth);
+    restoreNodeEnv(previousNodeEnv);
+    await pool.end();
   }
 });
 

@@ -2066,6 +2066,19 @@ async function handleEvidenceAttachmentCreate(request: IncomingMessage, response
     return;
   }
 
+  // File bytes are stored only by POST /evidence-attachments/files, which writes a server-built
+  // key. A client-supplied key would let this org claim another tenant's datasheet, CAD, or
+  // bundle object: GET /storage/:key treats any evidence row with that key as ownership.
+  if (typeof body.storageKey === "string" && body.storageKey.trim().length > 0) {
+    sendJson(response, 400, {
+      error: {
+        code: "EVIDENCE_STORAGE_KEY_NOT_ALLOWED",
+        message: "Attach a stored file with the evidence file upload. This form cannot point at an existing stored file."
+      }
+    });
+    return;
+  }
+
   try {
     const result = await timeRouteOperation(response, "evidence-attachment-create", () => createEvidenceAttachmentInDatabase(body, uploadedBy), (value) => value.status);
 
