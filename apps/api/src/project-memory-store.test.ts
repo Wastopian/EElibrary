@@ -1320,6 +1320,69 @@ test("project memory store creates a project and first revision", async () => {
 });
 
 /**
+ * Verifies revision ids stay unique when slugified project keys and labels would otherwise collide.
+ */
+test("project revision ids stay distinct across colliding project-key and revision-label slugs", async () => {
+  const pool = createProjectMemoryPool(false);
+  setProjectMemoryStorePoolForTests(pool);
+
+  try {
+    const motor = await createProjectInDatabase({
+      initialRevisionLabel: "ctrl-A",
+      name: "Motor",
+      projectKey: "MOTOR"
+    });
+    const motorCtrl = await createProjectInDatabase({
+      initialRevisionLabel: "A",
+      name: "Motor Ctrl",
+      projectKey: "MOTOR-CTRL"
+    });
+
+    assert.equal(motor.status, "created");
+    assert.equal(motorCtrl.status, "created");
+    if (motor.status !== "created" || motorCtrl.status !== "created") {
+      throw new Error("expected both projects to persist");
+    }
+    assert.notEqual(motor.response.initialRevision.id, motorCtrl.response.initialRevision.id);
+
+    const alpha = await createProjectInDatabase({
+      initialRevisionLabel: "A",
+      name: "Alpha",
+      projectKey: "ALPHA"
+    });
+    assert.equal(alpha.status, "created");
+    if (alpha.status !== "created") throw new Error("expected alpha project to persist");
+
+    const bomImport = await createBomImportInDatabase(
+      alpha.response.project.id,
+      {
+        columnMapping: {
+          mpn: "MPN"
+        },
+        rawContent: "MPN\nTPS7A02DBVR\n",
+        revisionLabel: "a",
+        sourceFilename: "alpha.csv",
+        sourceFormat: "csv"
+      },
+      "test-admin"
+    );
+
+    assert.equal(bomImport.status, "created");
+    const detail = await readProjectDetailFromDatabase(alpha.response.project.id);
+    assert.equal(detail.status, "available");
+    if (detail.status !== "available") throw new Error("expected alpha detail");
+    assert.equal(detail.response.summary.revisionCount, 2);
+    assert.deepEqual(
+      detail.response.revisions.map((revision) => revision.revisionLabel).sort(),
+      ["A", "a"]
+    );
+  } finally {
+    setProjectMemoryStorePoolForTests(null);
+    await pool.end();
+  }
+});
+
+/**
  * Verifies mapped BOM import persistence keeps rows unmatched and preserves raw payloads.
  */
 test("project memory store persists mapped CSV BOM lines without creating usage", async () => {
@@ -1578,6 +1641,7 @@ test("project memory write routes create projects, persist BOM imports, and run 
 
     assert.equal(project.statusCode, 201);
     assert.equal(project.body.data.project.id, "project-beta");
+    const revisionId = project.body.data.initialRevision.id;
 
     const projectUpdate = await invokeApiPatch("/projects/project-beta", {
       description: "Edited beta notes.",
@@ -1585,7 +1649,7 @@ test("project memory write routes create projects, persist BOM imports, and run 
       owner: "hardware",
       status: "production"
     }, handleRequest);
-    const revisionUpdate = await invokeApiPatch("/projects/project-beta/revisions/rev-project-beta-rev-a", {
+    const revisionUpdate = await invokeApiPatch(`/projects/project-beta/revisions/${revisionId}`, {
       releasedAt: "2026-05-02T10:00:00.000Z",
       revisionStatus: "released",
       sourceReference: "ECO-BETA"
@@ -1608,7 +1672,7 @@ test("project memory write routes create projects, persist BOM imports, and run 
         mpn: "MPN",
         quantity: "Qty"
       },
-      projectRevisionId: "rev-project-beta-rev-a",
+      projectRevisionId: revisionId,
       rawContent: "Refs,MPN,Maker,Qty\nU1,TPS7A02DBVR,Texas Instruments,1\n",
       sourceFilename: "beta.csv",
       sourceFormat: "csv"

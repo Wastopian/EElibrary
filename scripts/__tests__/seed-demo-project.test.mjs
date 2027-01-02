@@ -35,8 +35,8 @@ test("parseSeedDemoProjectArgs accepts --force", () => {
 test("demo project constants stay aligned with deterministic id rules", () => {
   assert.equal(DEMO_PROJECT_KEY, "DEMO-POCKET-MCU");
   assert.equal(DEMO_PROJECT_ID, "project-demo-pocket-mcu");
-  assert.equal(DEMO_REVISIONS[0]?.id, "rev-project-demo-pocket-mcu-r0-1");
-  assert.equal(DEMO_REVISIONS[1]?.id, "rev-project-demo-pocket-mcu-r0-2");
+  assert.equal(DEMO_REVISIONS[0]?.id, "rev-project-demo-pocket-mcu-r0-1-db8f1460ac903f81");
+  assert.equal(DEMO_REVISIONS[1]?.id, "rev-project-demo-pocket-mcu-r0-2-b487963d7c544b39");
   assert.equal(DEMO_CABLE_ASSEMBLY_ID, "cable-demo-pocket-mcu-jst-power");
   assert.equal(DEMO_FIXTURE_ID, "fixture-demo-pocket-mcu-bringup");
   assert.ok(PART_IDS_REQUIRED.includes("part-ci-jst-ph-housing"));
