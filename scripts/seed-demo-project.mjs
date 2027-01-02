@@ -16,6 +16,7 @@
  * only deterministic demo records and leaves all non-demo project data untouched.
  */
 
+import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -1438,7 +1439,8 @@ function allDemoBomLines() {
  * Builds a deterministic project revision id matching the API helper.
  */
 function buildRevisionId(projectId, revisionLabel) {
-  return `rev-${slugify(projectId)}-${slugify(revisionLabel)}`;
+  const digest = createHash("sha256").update(projectId).update("\0").update(revisionLabel).digest("hex").slice(0, 16);
+  return `rev-${slugify(projectId)}-${slugify(revisionLabel)}-${digest}`;
 }
 
 /**

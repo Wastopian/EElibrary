@@ -7596,10 +7596,16 @@ function buildProjectId(orgId: string, projectKey: string): string {
 }
 
 /**
- * Builds a deterministic project revision id within one project.
+ * Builds a deterministic project revision id from the owning project and the raw revision label.
+ *
+ * Slugifying the project id and label, then joining them with a hyphen, is not unique:
+ * `MOTOR` + `ctrl-A` and `MOTOR-CTRL` + `A` both become `rev-project-motor-ctrl-a`, and
+ * labels `A` and `a` collapse to the same slug. The digest is taken from the exact
+ * project id and revision label so those pairs stay distinct primary keys.
  */
 function buildProjectRevisionId(projectId: string, revisionLabel: string): string {
-  return `rev-${slugify(projectId)}-${slugify(revisionLabel)}`;
+  const digest = createHash("sha256").update(projectId).update("\0").update(revisionLabel).digest("hex").slice(0, 16);
+  return `rev-${slugify(projectId)}-${slugify(revisionLabel)}-${digest}`;
 }
 
 /**
